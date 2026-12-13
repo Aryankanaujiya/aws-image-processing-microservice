@@ -1,0 +1,15 @@
+﻿terraform/.terraform/
+terraform/*.tfstate
+terraform/*.tfstate.*
+terraform/*.tfvars
+terraform/.terraform.lock.hcl
+build/
+dist/
+__pycache__/
+*.pyc
+.venv/
+venv/
+*.jpg
+*.png
+.DS_Store
+Thumbs.db

@@ -1,0 +1,99 @@
+name: CI/CD & DevSecOps Pipeline
+
+on:
+  push:
+    branches:
+      - main
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  ci-and-security:
+    name: CI, Unit Tests & DevSecOps Scans
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: "pip"
+
+      - name: Set up Terraform
+        uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_version: "1.9.8"
+
+      - name: Install Python dependencies and security tools
+        run: |
+          python -m pip install --upgrade pip
+          pip install Pillow boto3 pytest bandit
+
+      - name: Run unit tests (pytest)
+        run: pytest -v tests/
+
+      - name: Run Python SAST security scan (Bandit)
+        run: bandit -r src/ -ll
+
+      - name: Build Lambda artifact for Terraform validation
+        run: bash scripts/build_lambda.sh
+
+      - name: Check Terraform formatting
+        run: terraform fmt -check -recursive terraform/
+
+      - name: Initialize Terraform (backend disabled)
+        run: terraform -chdir=terraform init -backend=false
+
+      - name: Validate Terraform configuration
+        run: terraform -chdir=terraform validate
+
+      - name: Run Terraform IaC security scan (tfsec)
+        uses: aquasecurity/tfsec-action@v1.0.3
+        with:
+          working_directory: terraform
+          additional_args: --minimum-severity HIGH
+
+  build-and-deploy:
+    name: Build Lambda & Deploy to AWS
+    needs: ci-and-security
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: "pip"
+
+      - name: Set up Terraform
+        uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_version: "1.9.8"
+
+      - name: Package Lambda deployment zip
+        run: bash scripts/build_lambda.sh
+
+      - name: Configure AWS credentials
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          aws-access-key-id: ${{ secrets.AWS_ACCESS_KEY_ID }}
+          aws-secret-access-key: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
+          aws-region: ${{ secrets.AWS_REGION || 'us-east-1' }}
+
+      - name: Terraform Init
+        run: terraform -chdir=terraform init
+
+      - name: Terraform Plan
+        run: terraform -chdir=terraform plan -var="alert_email=${{ secrets.ALERT_EMAIL }}"
+
+      - name: Terraform Apply
+        run: terraform -chdir=terraform apply -auto-approve -var="alert_email=${{ secrets.ALERT_EMAIL }}"
